@@ -1,3 +1,4 @@
+import asyncio
 from fastapi import APIRouter, Depends
 from app.core.auth import verify_internal_token
 from app.schemas.chat import ChatRequest, ChatResponse, Source
@@ -21,11 +22,12 @@ async def chat_endpoint(request: ChatRequest):
     # --- RAG path ---
     if request.workspaceId and qdrant_service.is_configured:
         try:
-            context_chunks = rag_service.retrieve_context(
+            context_chunks = await asyncio.to_thread(
+                rag_service.retrieve_context,
                 query=request.prompt,
                 workspace_id=request.workspaceId,
                 top_k=5,
-                notebook_id=request.notebookId,
+                notebook_id=request.notebookId if request.scope in ("notebook", "page") else None,
                 page_id=request.pageId if request.scope == "page" else None,
             )
 
@@ -38,19 +40,22 @@ async def chat_endpoint(request: ChatRequest):
                     grounded_prompt, context_chunks
                 )
 
-                # Deduplicate sources by pageId
-                seen_pages = set()
+                # Deduplicate sources by pageId or documentId
+                seen_sources = set()
                 sources = []
                 for chunk in context_chunks:
-                    pid = chunk["pageId"]
-                    if pid not in seen_pages:
-                        seen_pages.add(pid)
+                    doc_id = chunk.get("documentId")
+                    pid = doc_id or chunk.get("pageId", "")
+                    if pid and pid not in seen_sources:
+                        seen_sources.add(pid)
                         snippet = chunk["text"][:200].replace("\n", " ").strip()
                         sources.append(
                             Source(
                                 pageId=pid,
-                                pageTitle=chunk["pageTitle"],
+                                pageTitle=chunk.get("pageTitle") or chunk.get("title") or "Untitled",
                                 snippet=snippet,
+                                type="document" if doc_id else "page",
+                                pageNum=chunk.get("pageNum"),
                             )
                         )
 

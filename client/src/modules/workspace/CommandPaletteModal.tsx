@@ -5,6 +5,7 @@ import type { Notebook, Section, Page } from "./content.api";
 
 type CommandPaletteModalProps = {
   isOpen: boolean;
+  onOpen?: () => void;
   onClose: () => void;
   notebooks: Notebook[];
   sections: Section[];
@@ -15,6 +16,7 @@ type CommandPaletteModalProps = {
 
 export function CommandPaletteModal({
   isOpen,
+  onOpen,
   onClose,
   notebooks,
   sections,
@@ -30,13 +32,17 @@ export function CommandPaletteModal({
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        if (isOpen) onClose();
-        else setQuery("");
+        if (isOpen) {
+          onClose();
+        } else {
+          setQuery("");
+          onOpen?.();
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onOpen, onClose]);
 
   // Filtered results
   const filteredResults = useMemo(() => {

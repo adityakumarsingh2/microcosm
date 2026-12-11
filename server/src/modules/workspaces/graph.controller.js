@@ -1,13 +1,16 @@
 import { Page } from "../pages/page.model.js";
 import { DocumentModel } from "../documents/document.model.js";
+import { workspaceService } from "./workspace.service.js";
 import { sendSuccess } from "../../shared/responses/api-response.js";
+import { env } from "../../config/env.js";
 
-const AI_SERVICE_URL = process.env.PYTHON_AI_SERVICE_URL || "http://127.0.0.1:8000";
-const INTERNAL_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || "change-me";
+const AI_SERVICE_URL = env.pythonAiServiceUrl;
+const INTERNAL_TOKEN = env.internalServiceToken;
 
 export async function getWorkspaceGraph(req, res, next) {
   try {
     const { workspaceId } = req.params;
+    await workspaceService.getOwnedWorkspace(req.user._id, workspaceId);
 
     // 1. Fetch pages and documents
     const pages = await Page.find({ workspaceId, status: "active" });
@@ -65,6 +68,7 @@ export async function getWorkspaceGraph(req, res, next) {
           "x-internal-token": INTERNAL_TOKEN,
         },
         body: JSON.stringify({ nodeIds }),
+        signal: AbortSignal.timeout(10000),
       });
 
       if (aiResponse.ok) {

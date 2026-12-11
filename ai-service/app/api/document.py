@@ -1,4 +1,5 @@
 import os
+import asyncio
 import httpx
 import logging
 from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException
@@ -24,7 +25,8 @@ async def process_document_background(request: IndexDocumentRequest):
     logger.info(f"Background worker started for document indexing: {request.documentId}")
     
     # 1. Trigger index pipeline
-    result = rag_service.index_document(
+    result = await asyncio.to_thread(
+        rag_service.index_document,
         document_id=request.documentId,
         workspace_id=request.workspaceId,
         url=request.url,
@@ -69,7 +71,7 @@ async def index_document_endpoint(request: IndexDocumentRequest, background_task
 async def delete_document_endpoint(document_id: str):
     """Delete a document's vector points from Qdrant."""
     try:
-        qdrant_service.delete_document_chunks(document_id)
+        await asyncio.to_thread(qdrant_service.delete_document_chunks, document_id)
         return {"success": True, "message": f"Deleted chunks for document {document_id}"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

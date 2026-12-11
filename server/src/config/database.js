@@ -3,8 +3,7 @@ import { env } from "./env.js";
 
 export async function connectDatabase() {
   if (!env.mongoUri) {
-    console.warn("MONGO_URI is not set. Database connection skipped.");
-    return;
+    throw new Error("MONGO_URI is not set. Cannot start server without a database connection.");
   }
 
   await mongoose.connect(env.mongoUri);

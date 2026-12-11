@@ -14,6 +14,8 @@ class Source(BaseModel):
     pageId: str
     pageTitle: str
     snippet: str
+    type: Optional[str] = "page"
+    pageNum: Optional[int] = None
 
 
 class ChatResponse(BaseModel):

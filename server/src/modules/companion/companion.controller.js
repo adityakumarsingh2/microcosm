@@ -1,18 +1,33 @@
 import { AppError } from "../../shared/errors/app-error.js";
+import { env } from "../../config/env.js";
+import { workspaceService } from "../workspaces/workspace.service.js";
+import { notebookService } from "../notebooks/notebook.service.js";
+import { pageService } from "../pages/page.service.js";
 
 export const chatWithCompanion = async (req, res, next) => {
   try {
     const { prompt, workspaceId, scope, notebookId, pageId } = req.body;
 
-    if (!prompt) {
-      throw new AppError("Prompt is required", 400);
+    if (typeof prompt !== "string" || !prompt.trim()) {
+      throw new AppError("Prompt is required", 400, "VALIDATION_ERROR");
     }
 
-    const aiUrl = process.env.PYTHON_AI_SERVICE_URL || "http://127.0.0.1:8000";
-    const internalToken = process.env.INTERNAL_SERVICE_TOKEN || "change-me";
+    const userId = req.user._id;
+    if (workspaceId) {
+      await workspaceService.getOwnedWorkspace(userId, workspaceId);
+    }
+    if (notebookId) {
+      await notebookService.getOwnedNotebook(userId, notebookId);
+    }
+    if (pageId) {
+      await pageService.getOwnedPage(userId, pageId);
+    }
+
+    const aiUrl = env.pythonAiServiceUrl;
+    const internalToken = env.internalServiceToken;
 
     const requestBody = {
-      prompt,
+      prompt: prompt.trim(),
       workspaceId: workspaceId || null,
       scope: scope || "workspace",
       notebookId: notebookId || null,
@@ -26,6 +41,7 @@ export const chatWithCompanion = async (req, res, next) => {
         "x-internal-token": internalToken,
       },
       body: JSON.stringify(requestBody),
+      signal: AbortSignal.timeout(30000),
     });
 
     if (!response.ok) {

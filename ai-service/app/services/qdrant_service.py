@@ -67,20 +67,16 @@ class QdrantService:
                 logger.info(f"Qdrant collection '{COLLECTION_NAME}' already exists.")
 
             # Create payload index for filtering (required by Qdrant Cloud Serverless/Free plans for filtering/deletes)
-            try:
-                client.create_payload_index(
-                    collection_name=COLLECTION_NAME,
-                    field_name="pageId",
-                    field_schema="keyword",
-                )
-                client.create_payload_index(
-                    collection_name=COLLECTION_NAME,
-                    field_name="workspaceId",
-                    field_schema="keyword",
-                )
-                logger.info("Payload indexes ensured for pageId and workspaceId.")
-            except Exception as pe:
-                logger.warning(f"Failed to create payload indexes: {pe}")
+            for field_name in ("pageId", "workspaceId", "notebookId", "documentId"):
+                try:
+                    client.create_payload_index(
+                        collection_name=COLLECTION_NAME,
+                        field_name=field_name,
+                        field_schema="keyword",
+                    )
+                except Exception as pe:
+                    logger.warning(f"Failed to create payload index for {field_name}: {pe}")
+            logger.info("Payload indexes ensured for pageId, workspaceId, notebookId, and documentId.")
         except Exception as e:
             logger.error(f"Failed to ensure Qdrant collection: {e}")
             raise
@@ -357,7 +353,12 @@ class QdrantService:
             nids_list = list(node_vectors.keys())
 
             def cosine_similarity(v1, v2):
-                return sum(x * y for x, y in zip(v1, v2))
+                dot = sum(x * y for x, y in zip(v1, v2))
+                norm1 = sum(x * x for x in v1) ** 0.5
+                norm2 = sum(y * y for y in v2) ** 0.5
+                if norm1 == 0 or norm2 == 0:
+                    return 0.0
+                return dot / (norm1 * norm2)
 
             for i in range(len(nids_list)):
                 for j in range(i + 1, len(nids_list)):

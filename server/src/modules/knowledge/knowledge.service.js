@@ -6,8 +6,10 @@
  * from page.service.js after saves.
  */
 
-const AI_SERVICE_URL = process.env.PYTHON_AI_SERVICE_URL || "http://127.0.0.1:8000";
-const INTERNAL_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || "change-me";
+import { env } from "../../config/env.js";
+
+const AI_SERVICE_URL = env.pythonAiServiceUrl;
+const INTERNAL_TOKEN = env.internalServiceToken;
 
 /**
  * Convert page blocks to the format expected by the Python indexing endpoint.
@@ -17,7 +19,12 @@ function serializeBlocks(blocks) {
   return blocks.map((block) => ({
     blockId: block.blockId,
     type: block.type,
-    content: typeof block.content === "string" ? block.content : String(block.content ?? ""),
+    content:
+      typeof block.content === "string"
+        ? block.content
+        : block.content == null
+          ? ""
+          : JSON.stringify(block.content),
     position: block.position,
   }));
 }
@@ -48,6 +55,7 @@ export async function indexPage(page, notebookId, sectionId) {
         "x-internal-token": INTERNAL_TOKEN,
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
     });
 
     if (!response.ok) {
@@ -58,29 +66,55 @@ export async function indexPage(page, notebookId, sectionId) {
 
     const data = await response.json();
     console.log(
-      `[KnowledgeService] Indexed page ${page._id}: ${data.chunksIndexed} chunks`
+      `[KnowledgeService] Indexed page ${page._id}: ${data.chunksIndexed} chunks (${data.status})`
     );
-    return { success: true, chunksIndexed: data.chunksIndexed };
+    return {
+      success: true,
+      empty: data.status === "empty",
+      chunksIndexed: data.chunksIndexed,
+    };
   } catch (err) {
     console.error(`[KnowledgeService] Network error indexing page ${page._id}:`, err.message);
     return { success: false };
   }
 }
 
+export async function deletePageIndex(pageId) {
+  try {
+    const response = await fetch(`${AI_SERVICE_URL}/internal/v1/index/page/${pageId}`, {
+      method: "DELETE",
+      headers: {
+        "x-internal-token": INTERNAL_TOKEN,
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+    return response.ok;
+  } catch (err) {
+    console.error(`[KnowledgeService] Error deleting page index ${pageId}:`, err.message);
+    return false;
+  }
+}
+
 /**
- * Trigger indexing only if the page's knowledgeStatus is "pending".
- * Updates the page's knowledgeStatus and tags in MongoDB based on the result.
+ * Trigger indexing only if the page's knowledgeStatus is "pending" or "failed",
+ * or clear stale vectors if "not_indexed".
+ * Uses updatedAt optimistic check so stale jobs do not overwrite newer edits.
  *
  * @param {object} page - Mongoose Page document
  */
 export async function triggerIndexIfNeeded(page) {
+  if (page.knowledgeStatus === "not_indexed") {
+    await deletePageIndex(page._id.toString());
+    return;
+  }
   if (page.knowledgeStatus !== "pending" && page.knowledgeStatus !== "failed") return;
 
+  const expectedUpdatedAt = page.updatedAt;
   const result = await indexPage(page, page.notebookId, page.sectionId);
 
-  // Extract tags from page blocks if indexing succeeded
-  let tags = [];
-  if (result.success && page.blocks && page.blocks.length > 0) {
+  // Extract tags from page blocks if indexing succeeded with content
+  let extractedTags = null;
+  if (result.success && !result.empty && page.blocks && page.blocks.length > 0) {
     try {
       const textContent = page.blocks
         .map((b) => (typeof b.content === "string" ? b.content : ""))
@@ -95,11 +129,14 @@ export async function triggerIndexIfNeeded(page) {
             "x-internal-token": INTERNAL_TOKEN,
           },
           body: JSON.stringify({ text: textContent }),
+          signal: AbortSignal.timeout(15000),
         });
 
         if (response.ok) {
           const resJson = await response.json();
-          tags = resJson.tags || [];
+          if (Array.isArray(resJson.tags)) {
+            extractedTags = resJson.tags;
+          }
         }
       }
     } catch (tagErr) {
@@ -107,14 +144,16 @@ export async function triggerIndexIfNeeded(page) {
     }
   }
 
-  // Update knowledgeStatus in the DB — use updateOne to avoid stale-state issues
+  const nextStatus = result.success ? (result.empty ? "not_indexed" : "indexed") : "failed";
+  const updateFields = { knowledgeStatus: nextStatus };
+  if (extractedTags !== null) {
+    updateFields.tags = extractedTags;
+  }
+
   const { Page } = await import("../pages/page.model.js");
   await Page.updateOne(
-    { _id: page._id },
-    {
-      knowledgeStatus: result.success ? "indexed" : "failed",
-      tags: tags,
-    }
+    { _id: page._id, updatedAt: expectedUpdatedAt },
+    updateFields
   );
 }
 
@@ -130,6 +169,7 @@ export async function getRelatedPagesFromAi(pageId, workspaceId) {
         headers: {
           "x-internal-token": INTERNAL_TOKEN,
         },
+        signal: AbortSignal.timeout(10000),
       }
     );
 

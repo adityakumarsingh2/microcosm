@@ -28,6 +28,7 @@ export const ImagePasteExtension = Extension.create({
               if (file) {
                 uploadImageFile(file)
                   .then((asset) => {
+                    if (view.isDestroyed) return;
                     const { schema } = view.state;
                     const node = schema.nodes.image.create({ src: asset.url, alt: file.name });
                     const tr = view.state.tr.replaceSelectionWith(node);
@@ -37,6 +38,7 @@ export const ImagePasteExtension = Extension.create({
                     console.error("Failed to upload pasted image:", err);
                     const reader = new FileReader();
                     reader.onload = (readerEvent) => {
+                      if (view.isDestroyed) return;
                       const base64 = readerEvent.target?.result as string;
                       const { schema } = view.state;
                       const node = schema.nodes.image.create({ src: base64 });

@@ -417,12 +417,13 @@ export function WorkspaceApp() {
   const notebooks = notebooksQuery.data?.data.notebooks ?? [];
 
   useEffect(() => {
+    if (notebooksQuery.isFetching) return;
     if (notebooks[0] && !notebooks.some((n) => n.id === activeNotebookId))
       setActiveNotebookId(notebooks[0].id);
     if (notebooks.length === 0) {
       setActiveNotebookId(null); setActiveSectionId(null); setActivePageId(null);
     }
-  }, [activeNotebookId, notebooks]);
+  }, [activeNotebookId, notebooks, notebooksQuery.isFetching]);
 
   const sectionsQuery = useQuery({
     queryKey: ["sections", activeNotebookId],
@@ -432,10 +433,11 @@ export function WorkspaceApp() {
   const sections = sectionsQuery.data?.data.sections ?? [];
 
   useEffect(() => {
+    if (sectionsQuery.isFetching) return;
     if (sections[0] && !sections.some((s) => s.id === activeSectionId))
       setActiveSectionId(sections[0].id);
     if (sections.length === 0) { setActiveSectionId(null); setActivePageId(null); }
-  }, [activeSectionId, sections]);
+  }, [activeSectionId, sections, sectionsQuery.isFetching]);
 
   const pagesQuery = useQuery({
     queryKey: ["pages", activeSectionId],
@@ -445,9 +447,10 @@ export function WorkspaceApp() {
   const pages = pagesQuery.data?.data.pages ?? [];
 
   useEffect(() => {
+    if (pagesQuery.isFetching) return;
     if (pages[0] && !pages.some((p) => p.id === activePageId)) setActivePageId(pages[0].id);
     if (pages.length === 0) setActivePageId(null);
-  }, [activePageId, pages]);
+  }, [activePageId, pages, pagesQuery.isFetching]);
 
   const pageQuery = useQuery({
     queryKey: ["page", activePageId],
@@ -492,13 +495,37 @@ export function WorkspaceApp() {
     setViewMode("editor");
   }
 
-  function handleNavigateToPage(pageId: string) {
+  async function handleNavigateToPage(pageId: string) {
     const relPage = relatedPages.find((p) => p.id === pageId);
-    if (!relPage) return;
-    if (relPage.notebookId) setActiveNotebookId(relPage.notebookId);
-    if (relPage.sectionId) setActiveSectionId(relPage.sectionId);
-    setActivePageId(relPage.id);
-    setViewMode("editor");
+    if (relPage) {
+      if (relPage.notebookId) setActiveNotebookId(relPage.notebookId);
+      if (relPage.sectionId) setActiveSectionId(relPage.sectionId);
+      setActivePageId(relPage.id);
+      setViewMode("editor");
+      return;
+    }
+
+    const graphNode = graphData.nodes.find((n) => n.id === pageId && n.type === "page");
+    if (graphNode) {
+      if (graphNode.notebookId) setActiveNotebookId(graphNode.notebookId);
+      if (graphNode.sectionId) setActiveSectionId(graphNode.sectionId);
+      setActivePageId(graphNode.id);
+      setViewMode("editor");
+      return;
+    }
+
+    if (accessToken) {
+      try {
+        const res = await getPage(accessToken, pageId);
+        const pg = res.data.page;
+        if (pg.notebookId) setActiveNotebookId(pg.notebookId);
+        if (pg.sectionId) setActiveSectionId(pg.sectionId);
+        setActivePageId(pg.id);
+        setViewMode("editor");
+      } catch (err) {
+        console.error("Failed to navigate to cited page:", err);
+      }
+    }
   }
 
   // ── Chat ──────────────────────────────────────────────────────────────────
@@ -658,10 +685,17 @@ export function WorkspaceApp() {
   });
 
   const updatePageMutation = useMutation({
-    mutationFn: (input: { title?: string; blocks?: PageBlock[] }) => updatePage(accessToken!, activePageId!, input),
-    onSuccess: (result) => {
-      void queryClient.setQueryData(["page", activePageId], result);
-      void queryClient.invalidateQueries({ queryKey: ["pages", activeSectionId] });
+    mutationFn: (input: { pageId?: string; sectionId?: string | null; title?: string; blocks?: PageBlock[] }) => {
+      const targetPageId = input.pageId || activePageId!;
+      return updatePage(accessToken!, targetPageId, { title: input.title, blocks: input.blocks });
+    },
+    onSuccess: (result, variables) => {
+      const targetPageId = variables.pageId || result.data.page.id;
+      const targetSectionId = variables.sectionId !== undefined ? variables.sectionId : result.data.page.sectionId;
+      void queryClient.setQueryData(["page", targetPageId], result);
+      if (targetSectionId) {
+        void queryClient.invalidateQueries({ queryKey: ["pages", targetSectionId] });
+      }
     },
   });
 
@@ -730,7 +764,8 @@ export function WorkspaceApp() {
         isPending={deleteNotebookMutation.isPending || deleteSectionMutation.isPending || deletePageMutation.isPending || deleteDocumentMutation.isPending}
         onClose={() => setDeleteModal((prev) => ({ ...prev, isOpen: false }))}
         onConfirm={() => {
-          if (deleteModal.itemType === "notebook") deleteNotebookMutation.mutate(deleteModal.id);
+          if (deleteModal.itemType === "workspace") deleteWorkspaceMutation.mutate(deleteModal.id);
+          else if (deleteModal.itemType === "notebook") deleteNotebookMutation.mutate(deleteModal.id);
           else if (deleteModal.itemType === "section") deleteSectionMutation.mutate(deleteModal.id);
           else if (deleteModal.itemType === "page") deletePageMutation.mutate(deleteModal.id);
           else if (deleteModal.itemType === "document") deleteDocumentMutation.mutate(deleteModal.id);
@@ -740,6 +775,7 @@ export function WorkspaceApp() {
       {/* Command Palette Modal (Ctrl+K) */}
       <CommandPaletteModal
         isOpen={commandPaletteOpen}
+        onOpen={() => setCommandPaletteOpen(true)}
         onClose={() => setCommandPaletteOpen(false)}
         notebooks={notebooks}
         sections={sections}
@@ -1188,7 +1224,7 @@ export function WorkspaceApp() {
 
           {/* ── MAIN CONTENT ──────────────────────────────────────────────── */}
           {viewMode === "graph" ? (
-            <div className="border border-foreground/12 min-h-[calc(100vh-160px)] overflow-hidden p-2.5"
+            <div className="border border-foreground/12 h-[calc(100vh-160px)] overflow-hidden p-2.5"
                  style={{ background: "rgba(8,8,10,0.7)" }}>
               <KnowledgeGraph nodes={graphData.nodes} edges={graphData.edges} onNodeClick={handleGraphNodeClick} />
             </div>
@@ -1244,9 +1280,19 @@ export function WorkspaceApp() {
                     knowledgeStatus={activePage.knowledgeStatus}
                     onSave={(blocks) => {
                       const firstBlock = blocks[0];
-                      const newTitle = firstBlock && typeof firstBlock.content === "string" && firstBlock.content.trim()
-                        ? firstBlock.content.trim() : "Untitled Page";
-                      updatePageMutation.mutate({ title: newTitle, blocks });
+                      const rawTitle =
+                        firstBlock &&
+                        firstBlock.type !== "image" &&
+                        typeof firstBlock.content === "string" &&
+                        firstBlock.content.trim()
+                          ? firstBlock.content.trim().slice(0, 180)
+                          : activePage.title || "Untitled Page";
+                      updatePageMutation.mutate({
+                        pageId: activePage.id,
+                        sectionId: activeSectionId,
+                        title: rawTitle,
+                        blocks,
+                      });
                     }}
                   />
 
@@ -1298,19 +1344,19 @@ export function WorkspaceApp() {
                       </button>
                     )}
                     {activeWorkspaceId && notebooks.length === 0 && (
-                      <button onClick={() => createNotebookMutation.mutate()} disabled={createNotebookMutation.isPending}
+                      <button onClick={() => createNotebookMutation.mutate(undefined)} disabled={createNotebookMutation.isPending}
                         className="flex items-center gap-1.5 min-h-[33px] px-4 border border-foreground/25 text-[hsl(var(--orange))] text-sm font-semibold hover:bg-foreground/5 transition-all">
                         <Plus size={12} /> Create notebook
                       </button>
                     )}
                     {activeNotebookId && sections.length === 0 && (
-                      <button onClick={() => createSectionMutation.mutate()} disabled={createSectionMutation.isPending}
+                      <button onClick={() => createSectionMutation.mutate({})} disabled={createSectionMutation.isPending}
                         className="flex items-center gap-1.5 min-h-[33px] px-4 border border-foreground/25 text-[hsl(var(--orange))] text-sm font-semibold hover:bg-foreground/5 transition-all">
                         <Plus size={12} /> Create section
                       </button>
                     )}
                     {activeSectionId && pages.length === 0 && (
-                      <button onClick={() => createPageMutation.mutate()} disabled={createPageMutation.isPending}
+                      <button onClick={() => createPageMutation.mutate({})} disabled={createPageMutation.isPending}
                         className="flex items-center gap-1.5 min-h-[33px] px-4 border border-foreground/25 text-[hsl(var(--orange))] text-sm font-semibold hover:bg-foreground/5 transition-all">
                         <Plus size={12} /> Create page
                       </button>
@@ -1430,7 +1476,7 @@ export function WorkspaceApp() {
                       return (
                         <motion.div
                           key={i}
-                          className={`flex items-start gap-2.5 ${isUser ? "flex-row-reverse" : ""}`}
+                          className={`group flex items-start gap-2.5 ${isUser ? "flex-row-reverse" : ""}`}
                           initial={{ opacity: 0, y: 8 }}
                           animate={{ opacity: 1, y: 0 }}
                           transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}

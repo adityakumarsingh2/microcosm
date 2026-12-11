@@ -20,19 +20,22 @@ export function StudyView({ accessToken, workspaceId }: StudyViewProps) {
   });
 
   const cards = dueQuery.data?.data.cards ?? [];
+  const safeIndex = Math.min(activeCardIndex, Math.max(cards.length - 1, 0));
 
   const gradeMutation = useMutation({
     mutationFn: ({ id, rating }: { id: string; rating: "again" | "good" | "easy" }) =>
       gradeCard(accessToken, id, rating),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["dueCards", workspaceId] });
+      setActiveCardIndex((prev) => Math.max(0, Math.min(prev, cards.length - 2)));
       setIsFlipped(false);
     },
   });
 
   const handleGradeClick = (rating: "again" | "good" | "easy") => {
     if (cards.length === 0) return;
-    const card = cards[activeCardIndex] || cards[0];
+    const card = cards[safeIndex];
+    if (!card) return;
     gradeMutation.mutate({ id: card.id, rating });
   };
 
@@ -47,7 +50,7 @@ export function StudyView({ accessToken, workspaceId }: StudyViewProps) {
     );
   }
 
-  const activeCard = cards[activeCardIndex] || cards[0];
+  const activeCard = cards[safeIndex];
 
   return (
     <div className="flex flex-col h-full min-h-[400px] p-5 gap-0">
@@ -81,7 +84,7 @@ export function StudyView({ accessToken, workspaceId }: StudyViewProps) {
         <div className="flex flex-col items-center justify-center flex-1 gap-6">
           {/* Progress */}
           <div className="font-mono text-xs text-muted-foreground">
-            Card {Math.min(activeCardIndex + 1, cards.length)} of {cards.length}
+            Card {safeIndex + 1} of {cards.length}
           </div>
 
           {/* Flashcard */}

@@ -32,6 +32,7 @@ class RagService:
             chunks = chunk_blocks(request.blocks, page_title=request.pageTitle)
 
             if not chunks:
+                qdrant_service.delete_page_chunks(request.pageId)
                 return {"status": "empty", "chunksIndexed": 0}
 
             texts = [c.text for c in chunks]
@@ -121,9 +122,12 @@ class RagService:
                             "pageNum": page_num,
                         })
                         chunk_index += 1
+                    if i + window_size >= len(text):
+                        break
                     i += (window_size - overlap)
 
             if not chunks:
+                qdrant_service.delete_page_chunks(request.pageId)
                 return {"status": "empty", "chunksIndexed": 0}
 
             # 3. Embed text

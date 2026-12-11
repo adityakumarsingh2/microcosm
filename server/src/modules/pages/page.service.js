@@ -2,7 +2,7 @@ import { AppError } from "../../shared/errors/app-error.js";
 import { isValidObjectId } from "../../shared/utils/object-id.js";
 import { sectionService } from "../sections/section.service.js";
 import { Page } from "./page.model.js";
-import { triggerIndexIfNeeded, getRelatedPagesFromAi } from "../knowledge/knowledge.service.js";
+import { triggerIndexIfNeeded, getRelatedPagesFromAi, deletePageIndex } from "../knowledge/knowledge.service.js";
 
 class PageService {
   async list(userId, sectionId) {
@@ -54,7 +54,12 @@ class PageService {
   async update(userId, pageId, payload) {
     const page = await this.getOwnedPage(userId, pageId);
 
-    if (payload.title !== undefined) page.title = payload.title;
+    if (payload.title !== undefined && payload.title !== page.title) {
+      page.title = payload.title;
+      if (payload.blocks === undefined && page.blocks?.length) {
+        page.knowledgeStatus = "pending";
+      }
+    }
     if (payload.emoji !== undefined) page.emoji = payload.emoji;
     if (payload.blocks !== undefined) {
       page.blocks = payload.blocks;
@@ -75,6 +80,9 @@ class PageService {
     const page = await this.getOwnedPage(userId, pageId);
     page.status = "archived";
     await page.save();
+    deletePageIndex(page._id.toString()).catch((err) =>
+      console.error("[PageService] Background Qdrant delete error:", err)
+    );
     return page.toJSONView();
   }
 

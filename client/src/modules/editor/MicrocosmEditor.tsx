@@ -283,12 +283,18 @@ export function MicrocosmEditor({
     if (!isSaving && saveState === "saving")   setSaveState("saved");
   }, [isSaving, saveState]);
 
-  // Cleanup autosave timer on unmount
+  // Flush pending autosave on unmount so edits before switching pages aren't lost
   useEffect(() => {
     return () => {
-      if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
+      if (autosaveTimerRef.current) {
+        window.clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+        if (editor && !disabled) {
+          onSaveRef.current(documentToBlocks(editor.getJSON() as RichNode));
+        }
+      }
     };
-  }, []);
+  }, [editor, disabled]);
 
   // Listen for text insertion events from AI Companion
   useEffect(() => {

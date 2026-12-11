@@ -2,6 +2,7 @@ import { AppError } from "../../shared/errors/app-error.js";
 import { cloudinary } from "../../config/cloudinary.js";
 import { env } from "../../config/env.js";
 import { Asset } from "./uploads.model.js";
+import { workspaceService } from "../workspaces/workspace.service.js";
 
 export const uploadImage = async (req, res, next) => {
   try {
@@ -11,6 +12,9 @@ export const uploadImage = async (req, res, next) => {
 
     const { workspaceId } = req.body;
     const userId = req.user.id;
+    if (workspaceId) {
+      await workspaceService.getOwnedWorkspace(userId, workspaceId);
+    }
 
     let uploadResult;
 

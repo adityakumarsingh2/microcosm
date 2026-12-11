@@ -19,7 +19,11 @@ type UploadResponse = {
   data: Asset;
 };
 
-export async function uploadImageFile(file: File, workspaceId?: string): Promise<Asset> {
+export async function uploadImageFile(
+  file: File,
+  workspaceId?: string,
+  token?: string | null,
+): Promise<Asset> {
   const formData = new FormData();
   formData.append("image", file);
   if (workspaceId) {
@@ -29,6 +33,7 @@ export async function uploadImageFile(file: File, workspaceId?: string): Promise
   const res = await apiRequest<UploadResponse>("/uploads/images", {
     method: "POST",
     body: formData,
+    ...(token !== undefined ? { token } : {}),
   });
 
   return res.data;

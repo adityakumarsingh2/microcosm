@@ -4,6 +4,7 @@ import { AppError } from "../../shared/errors/app-error.js";
 import { cloudinary } from "../../config/cloudinary.js";
 import { env } from "../../config/env.js";
 import { DocumentModel } from "./document.model.js";
+import { workspaceService } from "../workspaces/workspace.service.js";
 
 export const uploadDocument = async (req, res, next) => {
   try {
@@ -17,6 +18,7 @@ export const uploadDocument = async (req, res, next) => {
     }
 
     const userId = req.user.id;
+    await workspaceService.getOwnedWorkspace(userId, workspaceId);
     let uploadResult;
 
     const isCloudinaryConfigured =
@@ -50,12 +52,10 @@ export const uploadDocument = async (req, res, next) => {
       const filePath = path.join(uploadsDir, filename);
       fs.writeFileSync(filePath, req.file.buffer);
 
-      // Construct a clean, accessible local URL
-      const host = req.get("host");
-      const protocol = req.protocol;
+      // Construct a clean, accessible local URL without trusting Host headers
       uploadResult = {
         public_id: filename,
-        secure_url: `${protocol}://${host}/uploads/documents/${filename}`,
+        secure_url: `http://127.0.0.1:${env.port}/uploads/documents/${filename}`,
         bytes: req.file.size,
       };
     }
@@ -85,6 +85,7 @@ export const uploadDocument = async (req, res, next) => {
         "x-internal-token": env.internalServiceToken,
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
     })
       .then(async (response) => {
         if (!response.ok) {
@@ -117,6 +118,7 @@ export const listDocuments = async (req, res, next) => {
       throw new AppError("Workspace ID is required", 400);
     }
     const userId = req.user.id;
+    await workspaceService.getOwnedWorkspace(userId, workspaceId);
 
     const documents = await DocumentModel.find({ workspaceId, userId }).sort({ createdAt: -1 });
 

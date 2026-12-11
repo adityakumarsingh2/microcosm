@@ -79,12 +79,31 @@ class AuthService {
       throw new AppError("Invalid refresh token", 401, "INVALID_REFRESH_TOKEN");
     }
 
-    const storedToken = await RefreshToken.findOne({
-      tokenHash: hashToken(refreshToken),
-      revokedAt: null,
-    });
+    const tokenHash = hashToken(refreshToken);
+    const now = new Date();
 
-    if (!storedToken || storedToken.expiresAt < new Date()) {
+    const storedToken = await RefreshToken.findOneAndUpdate(
+      {
+        tokenHash,
+        revokedAt: null,
+        expiresAt: { $gt: now },
+      },
+      {
+        $set: { revokedAt: now },
+      },
+      { new: false },
+    );
+
+    if (!storedToken) {
+      const existingToken = await RefreshToken.findOne({ tokenHash });
+      if (existingToken && existingToken.revokedAt) {
+        // Reuse detected: revoke all active refresh tokens for this user
+        await RefreshToken.updateMany(
+          { userId: existingToken.userId, revokedAt: null },
+          { $set: { revokedAt: now } },
+        );
+        throw new AppError("Refresh token reused", 401, "REFRESH_TOKEN_REUSED");
+      }
       throw new AppError("Refresh token expired", 401, "REFRESH_TOKEN_EXPIRED");
     }
 
@@ -93,9 +112,6 @@ class AuthService {
     if (!user) {
       throw new AppError("User not found", 401, "USER_NOT_FOUND");
     }
-
-    storedToken.revokedAt = new Date();
-    await storedToken.save();
 
     const nextAccessToken = signAccessToken(user);
     const nextRefreshToken = signRefreshToken(user);

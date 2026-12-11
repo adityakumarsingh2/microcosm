@@ -1,5 +1,5 @@
 ﻿import { createContext, ReactNode, useContext, useEffect, useMemo, useState } from "react";
-import { apiRequest } from "../../shared/api/api-client";
+import { apiRequest, registerAuthHandlers, setApiAccessToken } from "../../shared/api/api-client";
 import { AuthUser, loginUser, registerUser } from "./auth.api";
 
 type AuthState = {
@@ -22,27 +22,53 @@ type AuthResponse = {
 
 const AuthContext = createContext<AuthState | null>(null);
 
+let bootstrapPromise: Promise<AuthResponse> | null = null;
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
 
   useEffect(() => {
+    setApiAccessToken(accessToken);
+  }, [accessToken]);
+
+  useEffect(() => {
+    registerAuthHandlers({
+      onRefreshed: (nextToken, nextUser) => {
+        setAccessToken(nextToken);
+        if (nextUser) setUser(nextUser as AuthUser);
+      },
+      onFailure: () => {
+        setUser(null);
+        setAccessToken(null);
+      },
+    });
+  }, []);
+
+  useEffect(() => {
     let isMounted = true;
 
     async function bootstrapSession() {
       try {
-        const response = await apiRequest<AuthResponse>("/auth/refresh", {
-          method: "POST",
-        });
+        if (!bootstrapPromise) {
+          bootstrapPromise = apiRequest<AuthResponse>("/auth/refresh", {
+            method: "POST",
+          }).finally(() => {
+            bootstrapPromise = null;
+          });
+        }
+        const response = await bootstrapPromise;
 
         if (!isMounted) return;
         setUser(response.data.user);
         setAccessToken(response.data.accessToken);
+        setApiAccessToken(response.data.accessToken);
       } catch {
         if (!isMounted) return;
         setUser(null);
         setAccessToken(null);
+        setApiAccessToken(null);
       } finally {
         if (isMounted) {
           setIsBootstrapping(false);

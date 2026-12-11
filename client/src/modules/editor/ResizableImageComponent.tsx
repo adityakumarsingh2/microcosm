@@ -73,7 +73,7 @@ export const ResizableImageComponent: React.FC<NodeViewProps> = ({ node, updateA
             width: '100%', 
             display: 'block', 
             borderRadius: '8px',
-            border: selected ? '2px solid var(--orange)' : '2px solid transparent',
+            border: selected ? '2px solid hsl(var(--orange))' : '2px solid transparent',
             transition: 'border-color 0.1s ease',
             cursor: 'grab' // Indicates it can be dragged
           }} 
@@ -89,7 +89,7 @@ export const ResizableImageComponent: React.FC<NodeViewProps> = ({ node, updateA
               bottom: '-6px',
               width: '12px',
               height: '12px',
-              backgroundColor: 'var(--orange)',
+              backgroundColor: 'hsl(var(--orange))',
               border: '2px solid white',
               borderRadius: '50%',
               cursor: 'nwse-resize',

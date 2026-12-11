@@ -30,6 +30,31 @@ export function KnowledgeGraph({ nodes, edges, onNodeClick }: KnowledgeGraphProp
   const panStartRef = useRef({ x: 0, y: 0 });
 
   // Initialize simulation nodes with random coordinates
+  const panRef = useRef(pan);
+  const zoomRef = useRef(zoom);
+  const didDragRef = useRef(false);
+  const dragStartPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  useEffect(() => {
+    panRef.current = pan;
+  }, [pan]);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheelNative = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.05 : 0.95;
+      setZoom((prev) => Math.min(Math.max(prev * factor, 0.4), 2.5));
+    };
+    canvas.addEventListener("wheel", onWheelNative, { passive: false });
+    return () => canvas.removeEventListener("wheel", onWheelNative);
+  }, []);
+
   useEffect(() => {
     const initializedNodes = nodes.map((n) => {
       const existing = simNodesRef.current.find((prev) => prev.id === n.id);
@@ -141,8 +166,8 @@ export function KnowledgeGraph({ nodes, edges, onNodeClick }: KnowledgeGraphProp
 
       ctx.save();
       // Apply pan & zoom
-      ctx.translate(pan.x, pan.y);
-      ctx.scale(zoom, zoom);
+      ctx.translate(panRef.current.x, panRef.current.y);
+      ctx.scale(zoomRef.current, zoomRef.current);
 
       const nodes = simNodesRef.current;
       const edges = simEdgesRef.current;
@@ -156,7 +181,7 @@ export function KnowledgeGraph({ nodes, edges, onNodeClick }: KnowledgeGraphProp
           ctx.beginPath();
           ctx.moveTo(n1.x, n1.y);
           ctx.lineTo(n2.x, n2.y);
-          ctx.strokeStyle = edge.type === "semantic" ? "var(--purple-muted, #7c3aed)" : "var(--border-strong, #333)";
+          ctx.strokeStyle = edge.type === "semantic" ? "#7c3aed" : "#3f3f46";
           ctx.lineWidth = edge.type === "semantic" ? 2 : 1.5;
           ctx.setLineDash(edge.type === "tag" ? [4, 4] : []);
           ctx.stroke();
@@ -167,7 +192,7 @@ export function KnowledgeGraph({ nodes, edges, onNodeClick }: KnowledgeGraphProp
       // 2. Draw Nodes
       for (const n of nodes) {
         // Measure title text bounds to auto-fit borders
-        ctx.font = "bold 12px var(--font-mono, monospace)";
+        ctx.font = "bold 12px monospace";
         const textWidth = ctx.measureText(n.label).width;
         n.width = textWidth + 24;
 
@@ -175,24 +200,18 @@ export function KnowledgeGraph({ nodes, edges, onNodeClick }: KnowledgeGraphProp
         const y = n.y - n.height / 2;
 
         // Draw shadow (Neo-Brutalist offset shadow)
-        ctx.fillStyle = "var(--border-strong, #333)";
+        ctx.fillStyle = "#27272a";
         ctx.fillRect(x + 3, y + 3, n.width, n.height);
 
         // Draw node container
-        ctx.fillStyle =
-          n.type === "document"
-            ? "var(--bg-soft, #f5f5f5)"
-            : "var(--bg-card, #ffffff)";
-        ctx.strokeStyle =
-          n.type === "document"
-            ? "var(--purple, #a78bfa)"
-            : "var(--border-strong, #333)";
+        ctx.fillStyle = n.type === "document" ? "#1e1b2e" : "#141418";
+        ctx.strokeStyle = n.type === "document" ? "#a78bfa" : "#52525b";
         ctx.lineWidth = 2;
         ctx.fillRect(x, y, n.width, n.height);
         ctx.strokeRect(x, y, n.width, n.height);
 
         // Draw label text
-        ctx.fillStyle = "var(--text-1, #111)";
+        ctx.fillStyle = "#f4f4f5";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(n.label, n.x, n.y);
@@ -200,7 +219,7 @@ export function KnowledgeGraph({ nodes, edges, onNodeClick }: KnowledgeGraphProp
         // Draw small type indicator tag in corner
         if (n.type === "document") {
           ctx.fillStyle = "#a78bfa";
-          ctx.font = "8px var(--font-mono, monospace)";
+          ctx.font = "8px monospace";
           ctx.textAlign = "left";
           ctx.fillText("PDF", x + 6, y + 8);
         }
@@ -229,7 +248,7 @@ export function KnowledgeGraph({ nodes, edges, onNodeClick }: KnowledgeGraphProp
       cancelAnimationFrame(animationId);
       window.removeEventListener("resize", resizeCanvas);
     };
-  }, [pan, zoom]);
+  }, []);
 
   // Translate click coordinates matching zoom/pan factors
   const getCanvasCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -259,6 +278,8 @@ export function KnowledgeGraph({ nodes, edges, onNodeClick }: KnowledgeGraphProp
 
     if (hitNode) {
       dragNodeRef.current = hitNode;
+      didDragRef.current = false;
+      dragStartPosRef.current = { x: e.clientX, y: e.clientY };
       dragOffsetRef.current = {
         x: hitNode.x - coords.x,
         y: hitNode.y - coords.y,
@@ -273,6 +294,8 @@ export function KnowledgeGraph({ nodes, edges, onNodeClick }: KnowledgeGraphProp
     const coords = getCanvasCoords(e);
 
     if (dragNodeRef.current) {
+      const dist = Math.hypot(e.clientX - dragStartPosRef.current.x, e.clientY - dragStartPosRef.current.y);
+      if (dist > 4) didDragRef.current = true;
       dragNodeRef.current.x = coords.x + dragOffsetRef.current.x;
       dragNodeRef.current.y = coords.y + dragOffsetRef.current.y;
       dragNodeRef.current.vx = 0;
@@ -285,23 +308,12 @@ export function KnowledgeGraph({ nodes, edges, onNodeClick }: KnowledgeGraphProp
     }
   };
 
-  const handleMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (dragNodeRef.current) {
-      // If we didn't drag the node far, trigger select action
-      const velocity = Math.abs(dragNodeRef.current.vx) + Math.abs(dragNodeRef.current.vy);
-      if (velocity < 1) {
-        onNodeClick(dragNodeRef.current.id);
-      }
+  const handleMouseUp = (_e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (dragNodeRef.current && !didDragRef.current) {
+      onNodeClick(dragNodeRef.current.id);
     }
     dragNodeRef.current = null;
     isPanningRef.current = false;
-  };
-
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.05 : 0.95;
-    const nextZoom = Math.min(Math.max(zoom * factor, 0.4), 2.5);
-    setZoom(nextZoom);
   };
 
   return (
@@ -312,7 +324,6 @@ export function KnowledgeGraph({ nodes, edges, onNodeClick }: KnowledgeGraphProp
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
-        onWheel={handleWheel}
         style={{ display: "block", cursor: dragNodeRef.current ? "grabbing" : "grab" }}
       />
       {/* Controls overlay */}

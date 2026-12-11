@@ -106,7 +106,7 @@ Content:
             data = json.loads(cleaned_text)
             return data.get("flashcards", [])
         except Exception as e:
-            logger.error(f"Failed to synthesize flashcards: {e}. Raw response: {response.text if 'response' in locals() else ''}")
+            logger.error(f"Failed to synthesize flashcards: {e}")
             return []
 
 

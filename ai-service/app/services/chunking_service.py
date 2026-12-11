@@ -78,8 +78,15 @@ def chunk_blocks(blocks, page_title: str = "") -> List[ChunkItem]:
             # Flush what we have so far, then update the heading anchor
             flush()
             current_heading = text
-            # Include the heading itself as a short standalone chunk if it is standalone
-            # (will be part of the next chunk context anchor)
+            continue
+
+        # Split oversized single blocks so embeddings stay within token limits
+        if len(text) > TARGET_CHUNK_CHARS:
+            flush()
+            for start in range(0, len(text), TARGET_CHUNK_CHARS):
+                current_texts.append(text[start : start + TARGET_CHUNK_CHARS])
+                current_block_ids.append(block.blockId)
+                flush()
             continue
 
         # Accumulate

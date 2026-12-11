@@ -2,6 +2,9 @@
 import { isValidObjectId } from "../../shared/utils/object-id.js";
 import { workspaceService } from "../workspaces/workspace.service.js";
 import { Notebook } from "./notebook.model.js";
+import { Section } from "../sections/section.model.js";
+import { Page } from "../pages/page.model.js";
+import { deletePageIndex } from "../knowledge/knowledge.service.js";
 
 class NotebookService {
   async list(userId, workspaceId) {
@@ -33,6 +36,7 @@ class NotebookService {
       throw new AppError("Notebook not found", 404, "NOTEBOOK_NOT_FOUND");
     }
 
+    await workspaceService.getOwnedWorkspace(userId, notebook.workspaceId);
     return notebook;
   }
 
@@ -49,6 +53,16 @@ class NotebookService {
     const notebook = await this.getOwnedNotebook(userId, notebookId);
     notebook.status = "archived";
     await notebook.save();
+
+    await Section.updateMany({ notebookId, status: "active" }, { $set: { status: "archived" } });
+    const childPages = await Page.find({ notebookId, status: "active" }).select("_id");
+    if (childPages.length > 0) {
+      await Page.updateMany({ notebookId, status: "active" }, { $set: { status: "archived" } });
+      for (const p of childPages) {
+        deletePageIndex(p._id.toString()).catch(() => {});
+      }
+    }
+
     return notebook.toJSONView();
   }
 }

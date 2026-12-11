@@ -24,8 +24,8 @@ export const MayIHelpYouPopup = memo(function MayIHelpYouPopup({
   const [isVisible, setIsVisible] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
-  const autoHideTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const repeatTimerRef   = useRef<NodeJS.Timeout | null>(null);
+  const autoHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const repeatTimerRef   = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 1. Initial entrance delay
   useEffect(() => {

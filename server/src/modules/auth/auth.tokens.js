@@ -20,6 +20,7 @@ export function signRefreshToken(user) {
     {
       sub: user._id.toString(),
       tokenType: "refresh",
+      jti: crypto.randomUUID(),
     },
     env.refreshTokenSecret,
     {

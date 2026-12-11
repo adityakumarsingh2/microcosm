@@ -1,6 +1,10 @@
 ﻿import { AppError } from "../../shared/errors/app-error.js";
 import { isValidObjectId } from "../../shared/utils/object-id.js";
 import { Workspace } from "./workspace.model.js";
+import { Notebook } from "../notebooks/notebook.model.js";
+import { Section } from "../sections/section.model.js";
+import { Page } from "../pages/page.model.js";
+import { deletePageIndex } from "../knowledge/knowledge.service.js";
 
 class WorkspaceService {
   async list(userId) {
@@ -53,6 +57,17 @@ class WorkspaceService {
     const workspace = await this.getOwnedWorkspace(userId, workspaceId);
     workspace.status = "archived";
     await workspace.save();
+
+    await Notebook.updateMany({ workspaceId, status: "active" }, { $set: { status: "archived" } });
+    await Section.updateMany({ workspaceId, status: "active" }, { $set: { status: "archived" } });
+    const childPages = await Page.find({ workspaceId, status: "active" }).select("_id");
+    if (childPages.length > 0) {
+      await Page.updateMany({ workspaceId, status: "active" }, { $set: { status: "archived" } });
+      for (const p of childPages) {
+        deletePageIndex(p._id.toString()).catch(() => {});
+      }
+    }
+
     return workspace.toJSONView();
   }
 }

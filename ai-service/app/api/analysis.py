@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException
@@ -33,7 +34,7 @@ async def get_related_pages_endpoint(page_id: str, workspaceId: str):
     Retrieve pages semantically related to a given page ID.
     """
     try:
-        related = qdrant_service.get_related_pages(page_id, workspaceId)
+        related = await asyncio.to_thread(qdrant_service.get_related_pages, page_id, workspaceId)
         return {"related": related}
     except Exception as e:
         logger.error(f"Failed to get related pages: {e}")
@@ -45,7 +46,7 @@ async def get_graph_similarities_endpoint(request: GraphRequest):
     Retrieve semantic edges for a list of node IDs.
     """
     try:
-        edges = qdrant_service.get_workspace_graph_similarities(request.nodeIds)
+        edges = await asyncio.to_thread(qdrant_service.get_workspace_graph_similarities, request.nodeIds)
         return {"edges": edges}
     except Exception as e:
         logger.error(f"Failed to calculate graph similarities: {e}")

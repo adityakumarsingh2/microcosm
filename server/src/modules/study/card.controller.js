@@ -1,21 +1,19 @@
 import { Card } from "./card.model.js";
-import { Page } from "../pages/page.model.js";
+import { pageService } from "../pages/page.service.js";
+import { workspaceService } from "../workspaces/workspace.service.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { env } from "../../config/env.js";
 
-const AI_SERVICE_URL = env.pythonAiServiceUrl || "http://127.0.0.1:8000";
-const INTERNAL_TOKEN = env.internalServiceToken || "change-me";
+const AI_SERVICE_URL = env.pythonAiServiceUrl;
+const INTERNAL_TOKEN = env.internalServiceToken;
 
 export const generateFlashcards = async (req, res, next) => {
   try {
     const { pageId } = req.params;
     const userId = req.user.id;
 
-    // Verify page ownership
-    const page = await Page.findById(pageId);
-    if (!page) {
-      throw new AppError("Page not found", 404);
-    }
+    // Verify page ownership and active status
+    const page = await pageService.getOwnedPage(userId, pageId);
 
     const textContent = page.blocks
       .map((b) => (typeof b.content === "string" ? b.content : ""))
@@ -34,6 +32,7 @@ export const generateFlashcards = async (req, res, next) => {
         "x-internal-token": INTERNAL_TOKEN,
       },
       body: JSON.stringify({ text: textContent }),
+      signal: AbortSignal.timeout(20000),
     });
 
     if (!response.ok) {
@@ -43,9 +42,15 @@ export const generateFlashcards = async (req, res, next) => {
     }
 
     const resJson = await response.json();
-    const flashcardsData = resJson.flashcards || [];
+    const flashcardsData = Array.isArray(resJson.flashcards)
+      ? resJson.flashcards.filter((c) => c && typeof c.front === "string" && typeof c.back === "string" && c.front.trim() && c.back.trim())
+      : [];
 
-    // Clear old flashcards for this page (to avoid duplicate generation clutter)
+    if (flashcardsData.length === 0) {
+      throw new AppError("AI could not generate flashcards from this page", 502);
+    }
+
+    // Clear old flashcards only after validating new ones
     await Card.deleteMany({ pageId, userId });
 
     // Bulk insert new flashcards
@@ -53,8 +58,8 @@ export const generateFlashcards = async (req, res, next) => {
       userId,
       workspaceId: page.workspaceId,
       pageId,
-      front: card.front,
-      back: card.back,
+      front: card.front.trim(),
+      back: card.back.trim(),
       nextReviewDate: new Date(),
     }));
 
@@ -78,6 +83,7 @@ export const listDueCards = async (req, res, next) => {
       throw new AppError("Workspace ID is required", 400);
     }
     const userId = req.user.id;
+    await workspaceService.getOwnedWorkspace(userId, workspaceId);
 
     const cards = await Card.find({
       workspaceId,

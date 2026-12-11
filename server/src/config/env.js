@@ -32,3 +32,15 @@ export const env = {
   pythonAiServiceUrl: process.env.PYTHON_AI_SERVICE_URL || "http://127.0.0.1:8000",
   internalServiceToken: process.env.INTERNAL_SERVICE_TOKEN || "change-me",
 };
+
+if (env.nodeEnv === "production") {
+  if (!process.env.ACCESS_TOKEN_SECRET || env.accessTokenSecret === "dev-access-secret") {
+    throw new Error("ACCESS_TOKEN_SECRET must be set to a strong secret in production");
+  }
+  if (!process.env.REFRESH_TOKEN_SECRET || env.refreshTokenSecret === "dev-refresh-secret") {
+    throw new Error("REFRESH_TOKEN_SECRET must be set to a strong secret in production");
+  }
+  if (!process.env.INTERNAL_SERVICE_TOKEN || env.internalServiceToken === "change-me") {
+    throw new Error("INTERNAL_SERVICE_TOKEN must be set to a strong secret in production");
+  }
+}

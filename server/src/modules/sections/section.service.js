@@ -2,6 +2,8 @@
 import { isValidObjectId } from "../../shared/utils/object-id.js";
 import { notebookService } from "../notebooks/notebook.service.js";
 import { Section } from "./section.model.js";
+import { Page } from "../pages/page.model.js";
+import { deletePageIndex } from "../knowledge/knowledge.service.js";
 
 class SectionService {
   async list(userId, notebookId) {
@@ -48,6 +50,15 @@ class SectionService {
     const section = await this.getOwnedSection(userId, sectionId);
     section.status = "archived";
     await section.save();
+
+    const childPages = await Page.find({ sectionId, status: "active" }).select("_id");
+    if (childPages.length > 0) {
+      await Page.updateMany({ sectionId, status: "active" }, { $set: { status: "archived" } });
+      for (const p of childPages) {
+        deletePageIndex(p._id.toString()).catch(() => {});
+      }
+    }
+
     return section.toJSONView();
   }
 }
