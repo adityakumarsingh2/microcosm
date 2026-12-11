@@ -35,6 +35,7 @@ type RichNode = {
   type?: string;
   attrs?: Record<string, unknown>;
   content?: RichNode[];
+  marks?: Array<{ type: string; attrs?: Record<string, unknown> }>;
   text?: string;
 };
 
@@ -44,6 +45,7 @@ type MicrocosmEditorProps = {
   blocks: PageBlock[];
   disabled?: boolean;
   isSaving?: boolean;
+  saveError?: boolean;
   knowledgeStatus?: KnowledgeStatus;
   onSave: (blocks: PageBlock[]) => void;
 };
@@ -63,7 +65,16 @@ function createBlockId(): string {
 
 function textFromNode(node: RichNode): string {
   if (node.text) return node.text;
-  return node.content?.map(textFromNode).join("") ?? "";
+  if (node.type === "hardBreak") return "\n";
+  return node.content?.map(textFromNode).join(node.type === "listItem" || node.type === "taskItem" ? "\n" : "") ?? "";
+}
+
+function inlineContentOrText(block: PageBlock): RichNode[] {
+  const saved = block.properties?.tiptapContent;
+  if (Array.isArray(saved) && saved.length > 0) {
+    return saved as RichNode[];
+  }
+  return block.content ? [{ type: "text", text: String(block.content) }] : [];
 }
 
 function blocksToDocument(blocks: PageBlock[]) {
@@ -74,98 +85,189 @@ function blocksToDocument(blocks: PageBlock[]) {
     };
   }
 
+  const sorted = [...blocks].sort((a, b) => a.position - b.position);
+  const docContent: RichNode[] = [];
+  let pendingTaskItems: RichNode[] = [];
+
+  const flushTasks = () => {
+    if (pendingTaskItems.length > 0) {
+      docContent.push({ type: "taskList", content: pendingTaskItems });
+      pendingTaskItems = [];
+    }
+  };
+
+  for (const block of sorted) {
+    if (block.type === "checklist") {
+      pendingTaskItems.push({
+        type: "taskItem",
+        attrs: { checked: Boolean(block.properties?.checked), blockId: block.blockId },
+        content: [{ type: "paragraph", content: inlineContentOrText(block) }],
+      });
+      continue;
+    }
+
+    flushTasks();
+
+    if (block.properties?.tiptapNode && typeof block.properties.tiptapNode === "object") {
+      docContent.push(block.properties.tiptapNode as RichNode);
+      continue;
+    }
+
+    switch (block.type) {
+      case "heading":
+        docContent.push({
+          type: "heading",
+          attrs: { level: Number(block.properties?.level ?? 1), blockId: block.blockId },
+          content: inlineContentOrText(block),
+        });
+        break;
+      case "quote":
+        docContent.push({
+          type: "blockquote",
+          attrs: { blockId: block.blockId },
+          content: [{ type: "paragraph", content: inlineContentOrText(block) }],
+        });
+        break;
+      case "code":
+        docContent.push({
+          type: "codeBlock",
+          attrs: { language: String(block.properties?.language ?? ""), blockId: block.blockId },
+          content: block.content ? [{ type: "text", text: String(block.content) }] : [],
+        });
+        break;
+      case "image":
+        docContent.push({
+          type: "image",
+          attrs: {
+            src: String(block.content ?? ""),
+            alt: String(block.properties?.alt ?? ""),
+            width: block.properties?.width ?? "100%",
+            blockId: block.blockId,
+          },
+        });
+        break;
+      default:
+        docContent.push({
+          type: "paragraph",
+          attrs: { blockId: block.blockId },
+          content: inlineContentOrText(block),
+        });
+        break;
+    }
+  }
+
+  flushTasks();
+
   return {
     type: "doc",
-    content: [...blocks]
-      .sort((a, b) => a.position - b.position)
-      .map((block) => {
-        switch (block.type) {
-          case "heading":
-            return {
-              type: "heading",
-              attrs: { level: Number(block.properties?.level ?? 1), blockId: block.blockId },
-              content: block.content ? [{ type: "text", text: String(block.content) }] : [],
-            };
-          case "quote":
-            return {
-              type: "blockquote",
-              attrs: { blockId: block.blockId },
-              content: [
-                {
-                  type: "paragraph",
-                  content: block.content ? [{ type: "text", text: String(block.content) }] : [],
-                },
-              ],
-            };
-          case "code":
-            return {
-              type: "codeBlock",
-              attrs: { language: String(block.properties?.language ?? ""), blockId: block.blockId },
-              content: block.content ? [{ type: "text", text: String(block.content) }] : [],
-            };
-          case "image":
-            return {
-              type: "image",
-              attrs: {
-                src: String(block.content ?? ""),
-                alt: String(block.properties?.alt ?? ""),
-                width: block.properties?.width ?? "100%",
-                blockId: block.blockId,
-              },
-            };
-          default:
-            return {
-              type: "paragraph",
-              attrs: { blockId: block.blockId },
-              content: block.content ? [{ type: "text", text: String(block.content) }] : [],
-            };
-        }
-      }),
+    content: docContent,
   };
 }
 
 function documentToBlocks(document: RichNode): PageBlock[] {
   const seenIds = new Set<string>();
+  const result: PageBlock[] = [];
+  let posCounter = 1;
 
-  return (document.content ?? [])
-    .map((node, index): PageBlock | null => {
-      const position = (index + 1) * 1000;
-      let blockId = (node.attrs?.blockId as string) ?? "";
-      if (!blockId || seenIds.has(blockId)) blockId = createBlockId();
-      seenIds.add(blockId);
+  const allocId = (candidate?: string) => {
+    let id = candidate ?? "";
+    if (!id || seenIds.has(id)) id = createBlockId();
+    seenIds.add(id);
+    return id;
+  };
 
-      switch (node.type) {
-        case "heading":
-          return {
-            blockId, type: "heading",
-            content: textFromNode(node),
-            properties: { level: node.attrs?.level ?? 1 },
-            position,
-          };
-        case "blockquote":
-          return { blockId, type: "quote", content: textFromNode(node), properties: {}, position };
-        case "codeBlock":
-          return {
-            blockId, type: "code",
-            content: textFromNode(node),
-            properties: { language: node.attrs?.language ?? "" },
-            position,
-          };
-        case "image":
-          return {
-            blockId, type: "image",
-            content: node.attrs?.src ?? "",
-            properties: { alt: node.attrs?.alt ?? "", width: node.attrs?.width ?? "100%" },
-            position,
-          };
-        default: {
-          const text = textFromNode(node);
-          if (!text.trim()) return null;
-          return { blockId, type: "paragraph", content: text, properties: {}, position };
-        }
+  for (const node of document.content ?? []) {
+    if (node.type === "taskList") {
+      for (const item of node.content ?? []) {
+        const blockId = allocId(item.attrs?.blockId as string | undefined);
+        const firstPara = item.content?.[0];
+        result.push({
+          blockId,
+          type: "checklist",
+          content: textFromNode(item).trim(),
+          properties: {
+            checked: Boolean(item.attrs?.checked),
+            tiptapContent: firstPara?.content ?? [],
+          },
+          position: posCounter++ * 1000,
+        });
       }
-    })
-    .filter((block): block is PageBlock => block !== null);
+      continue;
+    }
+
+    if (node.type === "bulletList" || node.type === "orderedList") {
+      const listText = (node.content ?? [])
+        .map((li, idx) => `${node.type === "orderedList" ? `${idx + 1}.` : "-"} ${textFromNode(li).trim()}`)
+        .filter((line) => line.length > 2)
+        .join("\n");
+      if (listText.trim()) {
+        result.push({
+          blockId: allocId(node.attrs?.blockId as string | undefined),
+          type: "paragraph",
+          content: listText,
+          properties: { listType: node.type, tiptapNode: node },
+          position: posCounter++ * 1000,
+        });
+      }
+      continue;
+    }
+
+    const blockId = allocId(node.attrs?.blockId as string | undefined);
+    const position = posCounter++ * 1000;
+
+    switch (node.type) {
+      case "heading":
+        result.push({
+          blockId,
+          type: "heading",
+          content: textFromNode(node),
+          properties: { level: node.attrs?.level ?? 1, tiptapContent: node.content ?? [] },
+          position,
+        });
+        break;
+      case "blockquote":
+        result.push({
+          blockId,
+          type: "quote",
+          content: textFromNode(node),
+          properties: { tiptapContent: node.content?.[0]?.content ?? [] },
+          position,
+        });
+        break;
+      case "codeBlock":
+        result.push({
+          blockId,
+          type: "code",
+          content: textFromNode(node),
+          properties: { language: node.attrs?.language ?? "" },
+          position,
+        });
+        break;
+      case "image":
+        result.push({
+          blockId,
+          type: "image",
+          content: node.attrs?.src ?? "",
+          properties: { alt: node.attrs?.alt ?? "", width: node.attrs?.width ?? "100%" },
+          position,
+        });
+        break;
+      default: {
+        const text = textFromNode(node);
+        if (!text.trim()) break;
+        result.push({
+          blockId,
+          type: "paragraph",
+          content: text,
+          properties: { tiptapContent: node.content ?? [] },
+          position,
+        });
+        break;
+      }
+    }
+  }
+
+  return result;
 }
 
 // ── Knowledge status pill ──────────────────────────────────────────────────
@@ -208,13 +310,14 @@ function KnowledgePill({ status }: { status: KnowledgeStatus }) {
 
 // ── Save state label ───────────────────────────────────────────────────────
 
-type SaveState = "saved" | "dirty" | "scheduled" | "saving";
+type SaveState = "saved" | "dirty" | "scheduled" | "saving" | "error";
 
 const SAVE_LABELS: Record<SaveState, string> = {
   saved:     "Saved",
   dirty:     "Unsaved",
   scheduled: "Queued",
   saving:    "Saving",
+  error:     "Save failed",
 };
 
 // ── Main component ─────────────────────────────────────────────────────────
@@ -223,6 +326,7 @@ export function MicrocosmEditor({
   blocks,
   disabled,
   isSaving,
+  saveError,
   knowledgeStatus,
   onSave,
 }: MicrocosmEditorProps) {
@@ -277,11 +381,13 @@ export function MicrocosmEditor({
     editor.setEditable(!disabled);
   }, [disabled, editor]);
 
-  // Transition from "scheduled" → "saving" → "saved"
+  // Transition from "scheduled" → "saving" → "saved" / "error"
   useEffect(() => {
     if (isSaving && saveState === "scheduled") setSaveState("saving");
-    if (!isSaving && saveState === "saving")   setSaveState("saved");
-  }, [isSaving, saveState]);
+    if (!isSaving && saveState === "saving") {
+      setSaveState(saveError ? "error" : "saved");
+    }
+  }, [isSaving, saveState, saveError]);
 
   // Flush pending autosave on unmount so edits before switching pages aren't lost
   useEffect(() => {
@@ -345,7 +451,7 @@ export function MicrocosmEditor({
     setTimeout(() => setIsCopied(false), 2000);
   };
 
-  const effectiveSaveState: SaveState = isSaving ? "saving" : saveState;
+  const effectiveSaveState: SaveState = isSaving ? "saving" : saveError && saveState === "saved" ? "error" : saveState;
 
   return (
     <div className="border border-foreground/10 rounded-none overflow-hidden"

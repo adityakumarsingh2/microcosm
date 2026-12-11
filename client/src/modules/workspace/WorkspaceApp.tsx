@@ -779,7 +779,25 @@ export function WorkspaceApp() {
         onClose={() => setCommandPaletteOpen(false)}
         notebooks={notebooks}
         sections={sections}
-        pages={pages}
+        pages={[
+          ...pages,
+          ...graphData.nodes
+            .filter((n) => n.type === "page" && !pages.some((p) => p.id === n.id))
+            .map((n) => ({
+              id: n.id,
+              workspaceId: activeWorkspaceId || "",
+              notebookId: n.notebookId || "",
+              sectionId: n.sectionId || "",
+              title: n.label,
+              emoji: "",
+              blocks: [],
+              status: "active" as const,
+              knowledgeStatus: "indexed" as const,
+              tags: n.tags || [],
+              createdAt: "",
+              updatedAt: "",
+            })),
+        ]}
         onSelectPage={(nbId, secId, pgId) => {
           setActiveNotebookId(nbId);
           setActiveSectionId(secId);
@@ -1140,11 +1158,12 @@ export function WorkspaceApp() {
                   <small className="block text-[0.71rem] text-foreground/35 truncate">{user?.email}</small>
                 </div>
               </div>
-              <a href="#"
+              <button
+                onClick={() => setCommandPaletteOpen(true)}
                 className="flex items-center gap-2 min-h-[30px] px-2.5 text-foreground/45 text-[0.85rem]
-                           hover:text-foreground hover:bg-foreground/5 transition-all">
-                <Settings size={13} /> Settings
-              </a>
+                           hover:text-foreground hover:bg-foreground/5 transition-all text-left">
+                <Settings size={13} /> Quick Jump (Ctrl+K)
+              </button>
               <button
                 onClick={() => void logout()}
                 className="flex items-center gap-2 min-h-[30px] px-2.5 text-foreground/45 text-[0.85rem]
@@ -1277,6 +1296,7 @@ export function WorkspaceApp() {
                     blocks={activePage.blocks}
                     disabled={pageQuery.isLoading}
                     isSaving={updatePageMutation.isPending}
+                    saveError={updatePageMutation.isError}
                     knowledgeStatus={activePage.knowledgeStatus}
                     onSave={(blocks) => {
                       const firstBlock = blocks[0];

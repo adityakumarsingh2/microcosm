@@ -159,12 +159,24 @@ export const deleteDocument = async (req, res, next) => {
         console.error("[DocumentController] AI service deletion network error:", err.message);
       });
 
-    // Delete local file if it exists in local storage
+    // Delete local file or Cloudinary raw asset
     if (doc.url.includes("/uploads/documents/")) {
       const filename = path.basename(doc.url);
       const filePath = path.join(process.cwd(), "uploads", "documents", filename);
       if (fs.existsSync(filePath)) {
         fs.unlinkSync(filePath);
+      }
+    } else if (
+      doc.url.includes("cloudinary.com") &&
+      env.cloudinaryCloudName &&
+      env.cloudinaryApiKey &&
+      env.cloudinaryApiSecret
+    ) {
+      const match = doc.url.match(/\/upload\/(?:v\d+\/)?(.+)$/);
+      if (match?.[1]) {
+        cloudinary.uploader
+          .destroy(match[1], { resource_type: "raw" })
+          .catch((err) => console.error("[DocumentController] Cloudinary destroy error:", err.message));
       }
     }
 
